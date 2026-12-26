@@ -1,0 +1,1 @@
+{"exports":[{"front_man":"promise_coordinator","manifest":"../agent-manifest.json","name":"paypromise","network":"../paypromise.network.json"}],"imports":[],"note":"Optional discovery metadata. MVP 0.2 section 3.3: .well-known files are not required for conformance or peer execution; agent-manifest.json is the discovery root."}
