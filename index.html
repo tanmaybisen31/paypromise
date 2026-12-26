@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PayPromise - supplier and buyer agents negotiate a late payment</title>
+<meta name="description" content="Open Agentic Web MVP 0.2 site: supplier and buyer agents negotiate a late B2B invoice into one human-approved payment promise, in your browser.">
+<link rel="agent-manifest" href="agent-manifest.json">
+<style>
+body{font-family:system-ui,sans-serif;margin:0;background:#0f172a;color:#e2e8f0}main{max-width:1100px;margin:auto;padding:32px 20px}
+h1{font-size:44px;margin:0 0 8px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin:16px 0}
+.card{background:#1e293b;border:1px solid #334155;border-radius:16px;padding:20px}label{display:block;margin:8px 0;font-size:14px;color:#cbd5e1}
+input,select{padding:10px;border-radius:10px;border:1px solid #475569;background:#0f172a;color:#e2e8f0;width:100%;box-sizing:border-box;margin-top:4px}
+button{padding:12px 18px;border-radius:10px;border:0;margin:8px 8px 8px 0;background:#22c55e;font-weight:700;cursor:pointer}
+button.secondary{background:#334155;color:#e2e8f0}.muted{color:#94a3b8}a{color:#7dd3fc}pre{white-space:pre-wrap;background:#020617;padding:12px;border-radius:10px}
+.badge{display:inline-block;background:#14532d;color:#bbf7d0;padding:4px 10px;border-radius:999px;font-size:13px}
+</style></head><body><main>
+<span class="badge">Open Agentic Web - MVP Profile 0.2 - runs in your browser - no key needed</span>
+<h1>PayPromise</h1>
+<p>A supplier agent and a buyer agent negotiate a late B2B invoice into <strong>one clear payment promise</strong>.
+A human approves it. Nothing is sent, filed, or paid. Try a demo, or type your own invoice.</p>
+
+<section class="card"><h2>1. Invoice</h2>
+<label>Demo invoice <select id="demo"></select></label>
+<div class="grid">
+<label>Invoice ID <input id="invoice_id"></label><label>Supplier <input id="supplier_name"></label>
+<label>Buyer <input id="buyer_name"></label><label>Amount <input id="amount" type="number" min="0"></label>
+<label>Currency <input id="currency"></label><label>Due date <input id="due_date" type="date"></label>
+<label>Days late <input id="days_late" type="number" min="0"></label>
+<label>Part payment now <input id="part_payment" type="number" min="0"></label>
+<label>Balance paid by <input id="balance_date" type="date"></label>
+<label>Buyer reason <input id="buyer_reason"></label>
+</div>
+<button id="run">Run negotiation</button>
+<button id="approve" class="secondary">Approve and record promise</button>
+<p id="status" class="muted" role="status"></p></section>
+
+<section class="grid">
+<article class="card"><h2>Supplier agent</h2><p id="supplier">Run a negotiation to see the supplier ask.</p></article>
+<article class="card"><h2>Buyer agent</h2><p id="buyer">Waiting.</p></article>
+<article class="card"><h2>Agreed promise</h2><p id="promise">No promise yet.</p></article>
+</section>
+
+<section class="card"><h2>2. Optional: bring your own LLM key (BYOK)</h2>
+<p class="muted">Leave blank for the zero-key demo. If you add an OpenAI-compatible router, model and key,
+the key stays in this tab, is sent only to that router, and is never sent to this site or any peer site.
+Amounts and dates in the promise always come from the invoice, never from the model.</p>
+<div class="grid">
+<label>Router base URL <input id="byok_url" placeholder="https://api.openai.com/v1"></label>
+<label>Model <input id="byok_model" placeholder="model name"></label>
+<label>API key <input id="byok_key" type="password" autocomplete="off" placeholder="optional"></label>
+</div><button id="clear_key" class="secondary">Delete key from this tab</button></section>
+
+<section class="card"><h2>3. For agents and judges</h2>
+<p>Machine-readable artifacts (public GET, CORS-enabled when hosted):
+<a href="agent-manifest.json">agent-manifest.json</a> -
+<a href="paypromise.network.json">paypromise.network.json</a> -
+<a href="links.json">links.json</a> -
+<a href="actions.json">actions.json</a> -
+<a href="runtime/runtime.js">runtime/runtime.js</a> -
+<a href=".well-known/nsdeploy.json">.well-known/nsdeploy.json</a></p>
+<p class="muted">Other pages and agents can call <code>window.OpenAgenticWeb</code>:
+<code>manifest()</code>, <code>run(invoice)</code>, <code>callTool(name, args)</code>,
+<code>getState()</code>, <code>loadPeerNetwork(url)</code> (asks consent first).
+Peer URL form: <code>&lt;this site&gt;/paypromise</code>.</p>
+<h3>Execution trace</h3><pre id="trace">No run yet.</pre></section>
+</main>
+<script type="module">
+import { demos, run } from './runtime/runtime.js';
+const $ = id => document.getElementById(id);
+const fields = ['invoice_id','supplier_name','buyer_name','amount','currency','due_date','days_late','part_payment','balance_date','buyer_reason'];
+demos.forEach((d,i)=>$('demo').add(new Option(`${d.invoice_id} - ${d.currency} ${d.amount.toLocaleString()} - ${d.supplier} / ${d.buyer}`, i)));
+function fill(d){ $('invoice_id').value=d.invoice_id; $('supplier_name').value=d.supplier; $('buyer_name').value=d.buyer;
+  $('amount').value=d.amount; $('currency').value=d.currency; $('due_date').value=d.due_date; $('days_late').value=d.days_late;
+  $('part_payment').value=d.part_payment; $('balance_date').value=d.balance_date; $('buyer_reason').value=d.buyer_reason; }
+fill(demos[0]); $('demo').onchange=()=>fill(demos[$('demo').value]);
+function invoice(){ return { invoice_id:$('invoice_id').value, supplier:$('supplier_name').value, buyer:$('buyer_name').value,
+  amount:Number($('amount').value), currency:$('currency').value, due_date:$('due_date').value,
+  days_late:Number($('days_late').value), part_payment:Number($('part_payment').value),
+  balance_date:$('balance_date').value, buyer_reason:$('buyer_reason').value }; }
+let current=null, currentInvoice=null;
+$('run').onclick=async()=>{ try{ $('status').textContent='Negotiating...';
+  const byok = $('byok_key').value ? { baseUrl:$('byok_url').value, model:$('byok_model').value, key:$('byok_key').value } : null;
+  currentInvoice=invoice(); current=await run(currentInvoice,{byok});
+  $('supplier').textContent=current.supplier; $('buyer').textContent=current.buyer; $('promise').textContent=current.promise;
+  $('trace').textContent=current.trace.join('\n'); $('status').textContent='Promise drafted. A human must approve it before use.';
+ }catch(e){ $('status').textContent='Error: '+e.message; } };
+$('approve').onclick=async()=>{ try{ if(!current) throw new Error('Run a negotiation first.');
+  const rec=await window.OpenAgenticWeb.callTool('website_record_promise',
+    { invoice_id:currentInvoice.invoice_id, promise_text:current.promise, approved_by_human:true });
+  $('promise').textContent=current.promise+' Approved by human and recorded in this browser at '+rec.recorded_at+'.';
+  $('status').textContent='Recorded locally only. Nothing was sent, filed, or paid.';
+ }catch(e){ $('status').textContent='Error: '+e.message; } };
+$('clear_key').onclick=()=>{ $('byok_key').value=''; $('status').textContent='Key deleted from this tab.'; };
+</script></body></html>
