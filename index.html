@@ -7,7 +7,12 @@
 body{font-family:system-ui,sans-serif;margin:0;background:#0f172a;color:#e2e8f0}main{max-width:1100px;margin:auto;padding:32px 20px}
 h1{font-size:44px;margin:0 0 8px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin:16px 0}
 .card{background:#1e293b;border:1px solid #334155;border-radius:16px;padding:20px}label{display:block;margin:8px 0;font-size:14px;color:#cbd5e1}
-input,select{padding:10px;border-radius:10px;border:1px solid #475569;background:#0f172a;color:#e2e8f0;width:100%;box-sizing:border-box;margin-top:4px}
+input,select,textarea{padding:10px;border-radius:10px;border:1px solid #475569;background:#0f172a;color:#e2e8f0;width:100%;box-sizing:border-box;margin-top:4px;font:inherit}
+#chat_transcript{display:flex;flex-direction:column;gap:10px;max-height:420px;overflow:auto;margin:12px 0}
+.msg{padding:10px 14px;border-radius:12px;max-width:88%;white-space:pre-wrap;word-break:break-word}
+.msg.user{align-self:flex-end;background:#14532d;color:#f0fdf4}
+.msg.assistant{align-self:flex-start;background:#0f172a;border:1px solid #334155}
+.msg .who{display:block;font-size:12px;color:#94a3b8;margin-bottom:4px}
 button{padding:12px 18px;border-radius:10px;border:0;margin:8px 8px 8px 0;background:#22c55e;font-weight:700;cursor:pointer}
 button.secondary{background:#334155;color:#e2e8f0}.muted{color:#94a3b8}a{color:#7dd3fc}pre{white-space:pre-wrap;background:#020617;padding:12px;border-radius:10px}
 .badge{display:inline-block;background:#14532d;color:#bbf7d0;padding:4px 10px;border-radius:999px;font-size:13px}
@@ -28,7 +33,7 @@ A human approves it. Nothing is sent, filed, or paid. Try a demo, or type your o
 <label>Balance paid by <input id="balance_date" type="date"></label>
 <label>Buyer reason <input id="buyer_reason"></label>
 </div>
-<button id="run">Run negotiation</button>
+<button id="run" data-agent-check="start">Run negotiation</button>
 <button id="approve" class="secondary">Approve and record promise</button>
 <p id="status" class="muted" role="status"></p></section>
 
@@ -38,17 +43,33 @@ A human approves it. Nothing is sent, filed, or paid. Try a demo, or type your o
 <article class="card"><h2>Agreed promise</h2><p id="promise">No promise yet.</p></article>
 </section>
 
-<section class="card"><h2>2. Optional: bring your own LLM key (BYOK)</h2>
-<p class="muted">Leave blank for the zero-key demo. If you add an OpenAI-compatible router, model and key,
-the key stays in this tab, is sent only to that router, and is never sent to this site or any peer site.
-Amounts and dates in the promise always come from the invoice, never from the model.</p>
-<div class="grid">
-<label>Router base URL <input id="byok_url" placeholder="https://api.openai.com/v1"></label>
-<label>Model <input id="byok_model" placeholder="model name"></label>
-<label>API key <input id="byok_key" type="password" autocomplete="off" placeholder="optional"></label>
-</div><button id="clear_key" class="secondary">Delete key from this tab</button></section>
+<section class="card"><h2>2. Chat with the PayPromise agent</h2>
+<p class="muted">Ask about the invoice above. With your own key added below, the agent answers using this
+site's tools from <a href="actions.json">actions.json</a>: it can read the current invoice state and draft a
+promise, and it will ask you to confirm, naming the action, before recording anything. With no key, chat
+runs the zero-key demo instead and says so. No model reply is faked.</p>
+<div id="chat_transcript" aria-live="polite"></div>
+<label>Message <textarea id="chat_input" data-agent-check="input" rows="3"
+placeholder="Ask about this invoice, for example: what is owed, and what promise can we make?"></textarea></label>
+<button id="chat_send" data-agent-check="send">Send</button>
+<p class="muted">Press Enter to send, Shift+Enter for a new line.</p></section>
 
-<section class="card"><h2>3. For agents and judges</h2>
+<section class="card"><h2>3. Optional: bring your own LLM key (BYOK)</h2>
+<p class="muted">The router and model are prefilled with common defaults, so you only need to add a key to chat
+with a model. Leave the key blank for the zero-key demo. Your key stays in this browser, is sent only to the
+router you choose, and is never sent to this site or any peer site. Clicking save keeps the router, model and
+key in this browser's localStorage so they are here next visit. Amounts and dates in the promise always come
+from the invoice, never from the model.</p>
+<div class="grid">
+<label>Router base URL <input id="byok_url" value="https://api.openai.com/v1"></label>
+<label>Model <input id="byok_model" value="gpt-4o-mini"></label>
+<label>API key <input id="byok_key" data-agent-check="key" type="password" autocomplete="off" placeholder="optional, your own key"></label>
+</div>
+<button id="save_key" data-agent-check="key-save">Save key in this browser</button>
+<button id="clear_key" class="secondary">Delete key from this browser</button>
+<p id="key_status" class="muted" role="status"></p></section>
+
+<section class="card"><h2>4. For agents and judges</h2>
 <p>Machine-readable artifacts (public GET, CORS-enabled when hosted):
 <a href="agent-manifest.json">agent-manifest.json</a> -
 <a href="paypromise.network.json">paypromise.network.json</a> -
@@ -63,9 +84,8 @@ Peer URL form: <code>&lt;this site&gt;/paypromise</code>.</p>
 <h3>Execution trace</h3><pre id="trace">No run yet.</pre></section>
 </main>
 <script type="module">
-import { demos, run } from './runtime/runtime.js';
+import { demos, run, actionsToChatTools, runChatTurn, setChatContext, recordPromise, CHAT_SYSTEM_PROMPT } from './runtime/runtime.js';
 const $ = id => document.getElementById(id);
-const fields = ['invoice_id','supplier_name','buyer_name','amount','currency','due_date','days_late','part_payment','balance_date','buyer_reason'];
 demos.forEach((d,i)=>$('demo').add(new Option(`${d.invoice_id} - ${d.currency} ${d.amount.toLocaleString()} - ${d.supplier} / ${d.buyer}`, i)));
 function fill(d){ $('invoice_id').value=d.invoice_id; $('supplier_name').value=d.supplier; $('buyer_name').value=d.buyer;
   $('amount').value=d.amount; $('currency').value=d.currency; $('due_date').value=d.due_date; $('days_late').value=d.days_late;
@@ -76,17 +96,92 @@ function invoice(){ return { invoice_id:$('invoice_id').value, supplier:$('suppl
   days_late:Number($('days_late').value), part_payment:Number($('part_payment').value),
   balance_date:$('balance_date').value, buyer_reason:$('buyer_reason').value }; }
 let current=null, currentInvoice=null;
-$('run').onclick=async()=>{ try{ $('status').textContent='Negotiating...';
-  const byok = $('byok_key').value ? { baseUrl:$('byok_url').value, model:$('byok_model').value, key:$('byok_key').value } : null;
-  currentInvoice=invoice(); current=await run(currentInvoice,{byok});
+setChatContext(()=>({ invoice: invoice(), currentPromise: current ? current.promise : null }));
+function byok(){ const key=$('byok_key').value.trim();
+  return key ? { baseUrl:$('byok_url').value.trim(), model:$('byok_model').value.trim(), key } : null; }
+async function runNegotiation(zeroKeyOnly=false){
+  $('status').textContent='Negotiating...';
+  currentInvoice=invoice();
+  current=await run(currentInvoice,{ byok: zeroKeyOnly ? null : byok() });
   $('supplier').textContent=current.supplier; $('buyer').textContent=current.buyer; $('promise').textContent=current.promise;
-  $('trace').textContent=current.trace.join('\n'); $('status').textContent='Promise drafted. A human must approve it before use.';
- }catch(e){ $('status').textContent='Error: '+e.message; } };
+  $('trace').textContent=current.trace.join('\n');
+  $('status').textContent='Promise drafted. A human must approve it before use.';
+  return current; }
+$('run').onclick=async()=>{ try{ await runNegotiation(); }
+  catch(e){ $('status').textContent='Error: '+e.message; } };
 $('approve').onclick=async()=>{ try{ if(!current) throw new Error('Run a negotiation first.');
   const rec=await window.OpenAgenticWeb.callTool('website_record_promise',
     { invoice_id:currentInvoice.invoice_id, promise_text:current.promise, approved_by_human:true });
   $('promise').textContent=current.promise+' Approved by human and recorded in this browser at '+rec.recorded_at+'.';
   $('status').textContent='Recorded locally only. Nothing was sent, filed, or paid.';
  }catch(e){ $('status').textContent='Error: '+e.message; } };
-$('clear_key').onclick=()=>{ $('byok_key').value=''; $('status').textContent='Key deleted from this tab.'; };
+// BYOK save / restore / delete. Key lives only in this browser and is sent
+// only to the chosen router.
+const LS={url:'paypromise.byok.url',model:'paypromise.byok.model',key:'paypromise.byok.key'};
+try{ const u=localStorage.getItem(LS.url), m=localStorage.getItem(LS.model), k=localStorage.getItem(LS.key);
+  if(u) $('byok_url').value=u; if(m) $('byok_model').value=m;
+  if(k){ $('byok_key').value=k; $('key_status').textContent='A saved key was loaded from this browser. Delete it any time below.'; }
+}catch(e){}
+$('save_key').onclick=()=>{ try{
+    localStorage.setItem(LS.url,$('byok_url').value.trim());
+    localStorage.setItem(LS.model,$('byok_model').value.trim());
+    if($('byok_key').value.trim()) localStorage.setItem(LS.key,$('byok_key').value.trim());
+    $('key_status').textContent=$('byok_key').value.trim()
+      ? 'Saved in this browser only. The key is sent only to your chosen router.'
+      : 'Router and model saved in this browser. No key was entered, so the zero-key demo still applies.';
+  }catch(e){ $('key_status').textContent='Could not save in this browser: '+e.message; } };
+$('clear_key').onclick=()=>{ $('byok_key').value='';
+  try{ localStorage.removeItem(LS.key); }catch(e){}
+  $('key_status').textContent='Key deleted from this browser.';
+  $('status').textContent='Key deleted from this browser. Zero-key demo applies.'; };
+// Chat. With a key: OpenAI-compatible tool loop using tools from actions.json.
+// Read tools run at once; recording a promise asks for confirmation first,
+// naming the action and arguments, and a decline records nothing.
+// With no key: explain that, and show the deterministic zero-key result.
+const chatHistory=[]; let chatTools=null;
+function addMsg(who,text){ const div=document.createElement('div');
+  div.className='msg '+(who==='You'?'user':'assistant');
+  const label=document.createElement('span'); label.className='who'; label.textContent=who;
+  div.append(label,document.createTextNode(text));
+  $('chat_transcript').append(div); $('chat_transcript').scrollTop=$('chat_transcript').scrollHeight;
+  return div; }
+addMsg('PayPromise','Hi. Ask me about the invoice above. Add your own key below to chat with a model using the tools on this site, or just send a message and I will run the zero-key demo.');
+async function loadChatTools(){ if(chatTools) return chatTools;
+  const r=await fetch('actions.json'); if(!r.ok) throw new Error('Could not load actions.json ('+r.status+').');
+  chatTools=actionsToChatTools(await r.json()); return chatTools; }
+async function executeChatTool(name,args){
+  if(name==='website_record_promise'){ const rec=recordPromise(args);
+    $('promise').textContent=args.promise_text+' Approved by human and recorded in this browser at '+rec.recorded_at+'.';
+    $('status').textContent='Recorded locally only. Nothing was sent, filed, or paid.';
+    return { ok:true, recorded:rec }; }
+  return window.OpenAgenticWeb.callTool(name,args); }
+async function sendChat(){
+  const text=$('chat_input').value.trim(); if(!text) return;
+  $('chat_input').value=''; addMsg('You',text); chatHistory.push({role:'user',content:text});
+  $('chat_send').disabled=true;
+  try{
+    const cfg=byok();
+    if(!cfg){
+      const result=await runNegotiation(true);
+      const reply='No API key is added, so there is no model chat yet. Add your own key in section 3 below to chat with the agent using the tools on this site. '
+        +'Meanwhile, here is the zero-key deterministic negotiation for the invoice above:\n\n'+result.supplier+'\n\n'+result.buyer+'\n\n'+result.promise
+        +'\n\nUse Approve and record promise above if a human wants to record it in this browser.';
+      addMsg('PayPromise',reply); chatHistory.push({role:'assistant',content:reply});
+    }else{
+      const tools=await loadChatTools();
+      const system=CHAT_SYSTEM_PROMPT+'\n\nInvoice data currently shown on this page: '+JSON.stringify(invoice());
+      const out=await runChatTurn({ messages:[{role:'system',content:system},...chatHistory],
+        byok:cfg, tools, executeTool:executeChatTool,
+        confirmWrite:async(name,args)=>window.confirm(
+          'Allow '+name+' on this site?\n\nArguments:\n'+JSON.stringify(args,null,2)
+          +'\n\nThis records the promise in this browser only. Nothing is sent, filed, or paid. Choose OK to allow it, or Cancel to decline.') });
+      const reply=out.text||'The model returned no text. Please try asking again.';
+      addMsg('PayPromise',reply); chatHistory.push({role:'assistant',content:reply});
+    }
+  }catch(e){
+    addMsg('PayPromise','Error: '+e.message+' Check the router base URL, model and key in section 3, or clear the key to use the zero-key demo.');
+  }finally{ $('chat_send').disabled=false; $('chat_input').focus(); } }
+$('chat_send').onclick=sendChat;
+$('chat_input').addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&!e.shiftKey){ e.preventDefault(); sendChat(); } });
 </script></body></html>
