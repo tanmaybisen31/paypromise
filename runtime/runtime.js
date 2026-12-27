@@ -74,14 +74,75 @@ export async function negotiateWithByok(input,byok,network,fetchImpl=fetch){
  const base=negotiate(input);
  return{supplier:pick("Supplier")||base.supplier,buyer:pick("Buyer")||base.buyer,promise:base.promise,balance:base.balance,
   trace:[...base.trace,`BYOK router ${new URL(url).origin} model ${byok.model} (key sent only there)`]}}
+// Chat tool loop (page-check path): tools are derived from actions.json, read
+// tools run immediately, and the write tool only runs after an explicit human
+// confirmation naming the action and its arguments. A decline is returned to
+// the model as a tool result and nothing is recorded.
+export const CHAT_SYSTEM_PROMPT=[
+ "You are the PayPromise assistant on this web page. PayPromise helps a supplier and a buyer turn one late B2B invoice into one clear payment promise that a human approves. Nothing is sent, filed, or paid.",
+ "Grounding: state facts only from tool results or from the invoice data shown on this page. Never invent amounts, dates, company names, or a recorded promise.",
+ "When the user asks for help, first call website_get_invoice_state to read the current invoice and promise state, then answer from that result. You may call website_run_negotiation to draft a promise.",
+ "Recording a promise with website_record_promise is a write action. The page will ask the human to confirm, naming the action and arguments, before anything is recorded. If the tool result says the user declined, say plainly that nothing was recorded and do not retry the write in this turn.",
+ "Keep replies short and concrete."].join("\n");
+export function actionsToChatTools(actionsDoc){
+ return (actionsDoc?.actions||[]).filter(a=>a?.name&&a?.description).map(a=>({
+  type:"function",
+  function:{name:a.name,description:a.description,
+   parameters:a.parameters||{type:"object",properties:{},required:[]}}}))}
+export async function runChatTurn({messages,byok,tools,executeTool,confirmWrite,
+ fetchImpl=fetch,maxSteps=6,writeToolNames=["website_record_promise"]}={}){
+ if(!byok?.baseUrl||!byok?.model||!byok?.key)
+  throw new Error("Chat with a model needs a router base URL, model and key. Add a key below, or use the zero-key demo.");
+ if(!Array.isArray(messages)||!messages.length)throw new Error("Chat needs at least one message.");
+ const url=byok.baseUrl.replace(/\/+$/,"")+"/chat/completions";
+ const convo=[...messages];const writeTools=new Set(writeToolNames);
+ for(let step=0;step<maxSteps;step++){
+  const res=await fetchImpl(url,{method:"POST",
+   headers:{"Content-Type":"application/json",Authorization:`Bearer ${byok.key}`},
+   body:JSON.stringify({model:byok.model,messages:convo,tools,tool_choice:"auto"})});
+  if(!res.ok)throw new Error(`Router returned ${res.status}. Check the router base URL, model and key. Nothing was sent anywhere else.`);
+  const data=await res.json();const message=data.choices?.[0]?.message;
+  if(!message)throw new Error("Router reply had no message.");
+  const toolCalls=Array.isArray(message.tool_calls)?message.tool_calls:[];
+  if(!toolCalls.length)return{text:typeof message.content==="string"?message.content:"",messages:convo,steps:step+1};
+  convo.push({role:"assistant",content:message.content??null,tool_calls:toolCalls});
+  for(const call of toolCalls){
+   const name=call.function?.name||"unknown_tool";let args={};
+   try{args=JSON.parse(call.function?.arguments||"{}")}catch{args={}}
+   let result;
+   try{
+    if(writeTools.has(name)){
+     const confirmed=confirmWrite?await confirmWrite(name,args):false;
+     result=confirmed
+      ?await executeTool(name,{...args,approved_by_human:true})
+      :{ok:false,declined:true,error:`User declined confirmation for ${name}. Nothing was recorded.`};
+    }else result=await executeTool(name,args);
+   }catch(e){result={ok:false,error:e.message}}
+   convo.push({role:"tool",tool_call_id:call.id,content:JSON.stringify(result??null)});}}
+ return{text:"I reached the tool step limit for this turn, so I stopped. Please ask again in a shorter step.",messages:convo,steps:maxSteps}}
+let chatContextProvider=null;
+export function setChatContext(provider){chatContextProvider=typeof provider==="function"?provider:null}
+export function getInvoiceState(){
+ const extra=chatContextProvider?chatContextProvider():{};
+ return{invoice:extra.invoice??null,current_promise:extra.currentPromise??null,
+  recorded:[...state.recorded],note:"State from this page only. Nothing has been sent, filed, or paid."}}
+export function recordPromise(input,targetState){
+ if(!input?.approved_by_human)throw new Error("A human must approve the promise before it is recorded.");
+ if(!input.invoice_id||!input.promise_text)throw new Error("Recording needs invoice_id and promise_text. Nothing was recorded.");
+ const record={invoice_id:input.invoice_id,promise_text:input.promise_text,
+  recorded_at:new Date().toISOString(),scope:"this browser only; nothing sent, filed or paid"};
+ const store=targetState||state;store.recorded.push(record);
+ try{if(typeof localStorage!=="undefined")
+  localStorage.setItem("paypromise.recorded",JSON.stringify(store.recorded))}catch{}
+ return record}
 export function createActions(state,confirmWrite){return{
  website_list_demos:{effect:"read",run:async()=>demos},
+ website_get_invoice_state:{effect:"read",run:async()=>getInvoiceState()},
  website_run_negotiation:{effect:"read",run:async input=>negotiate(input)},
  website_record_promise:{effect:"write",run:async input=>{
   if(!input.approved_by_human)throw new Error("A human must approve the promise before it is recorded.");
   if(!(await confirmWrite("website_record_promise",input)))throw new Error("Human declined. Nothing was recorded.");
-  const record={invoice_id:input.invoice_id,promise_text:input.promise_text,recorded_at:new Date().toISOString(),scope:"this browser only; nothing sent, filed or paid"};
-  state.recorded.push(record);return record}}}}
+  return recordPromise(input,state)}}}}
 export async function loadPeerNetwork(peerUrl,{consent,fetchImpl=fetch}={}){
  const url=new URL(peerUrl);
  if(url.protocol!=="https:"&&!["localhost","127.0.0.1"].includes(url.hostname))
@@ -115,7 +176,8 @@ export function getState(){return{recorded:[...state.recorded],lastResult:state.
 if(typeof window!=="undefined"){
  const actions=createActions(state,async(name,args)=>window.confirm(
   `Allow ${name} on this site?\n\n${JSON.stringify(args,null,2)}\n\nRecords in this browser only. Nothing is sent, filed, or paid.`));
- window.PayPromise={demos,negotiate,run,validateNetwork,validateManifest,loadPeerNetwork,getState};
+ window.PayPromise={demos,negotiate,run,validateNetwork,validateManifest,loadPeerNetwork,getState,
+  actionsToChatTools,runChatTurn,setChatContext,getInvoiceState,recordPromise};
  window.OpenAgenticWeb={
   manifest:async()=>{const r=await fetch("agent-manifest.json");if(!r.ok)throw new Error(`manifest ${r.status}`);return r.json()},
   run,callTool:async(name,args={})=>{const a=actions[name];if(!a)throw new Error(`Unknown action: ${name}. See actions.json.`);return a.run(args)},
