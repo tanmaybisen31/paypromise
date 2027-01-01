@@ -81,6 +81,12 @@ from the invoice, never from the model.</p>
 <code>manifest()</code>, <code>run(invoice)</code>, <code>callTool(name, args)</code>,
 <code>getState()</code>, <code>loadPeerNetwork(url)</code> (asks consent first).
 Peer URL form: <code>&lt;this site&gt;/paypromise</code>.</p>
+<p class="muted">Declared peer: <strong>Agent Atlas</strong> at
+<code>https://agent-atlas-phi.vercel.app/agent_atlas</code>. Before a negotiation, PayPromise can ask
+Agent Atlas to check that a counterparty's agentic site conforms to the Worldwide Agentic Web
+specification and is callable. Nothing contacts Agent Atlas unless you explicitly consent, naming that
+destination and purpose, and you can decline and still run the negotiation. Your API key and invoice
+details are never sent to Agent Atlas.</p>
 <h3>Execution trace</h3><pre id="trace">No run yet.</pre></section>
 </main>
 <script type="module">
