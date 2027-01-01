@@ -9,7 +9,9 @@
       "record_promise"
     ]
   },
-  "allowed_peers": [],
+  "allowed_peers": [
+    "https://agent-atlas-phi.vercel.app"
+  ],
   "brand": {
     "description": "Supplier and buyer agents negotiate a late B2B payment promise in the browser. A human approves the final promise. Nothing is sent, filed, or paid.",
     "name": "PayPromise"
@@ -45,9 +47,11 @@
     }
   ],
   "peer_policy": {
-    "allowed_peers": [],
+    "allowed_peers": [
+      "https://agent-atlas-phi.vercel.app"
+    ],
     "mode": "consent-required",
-    "note": "No peer origins are pre-approved. Contacting any third-party origin requires explicit user consent naming the destination origin and purpose, per MVP 0.2 section 3.2/5."
+    "note": "One declared peer: Agent Atlas at https://agent-atlas-phi.vercel.app/agent_atlas, to check that a counterparty agentic site conforms to the Worldwide Agentic Web specification and is callable. Contacting it requires explicit visitor consent naming the destination origin and purpose, per MVP 0.2 section 3.2/5. If the visitor declines, no contact is made and the negotiation still runs. The visitor API key is never sent to the peer."
   },
   "runtime": {
     "type": "javascript-es-module",
